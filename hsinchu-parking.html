@@ -179,7 +179,7 @@
   .foot{margin-top:20px;font-size:12px;color:var(--muted);line-height:1.6}
   .foot p{margin:0 0 8px}
   .foot a{color:inherit}
-  .skeleton .free{color:var(--muted)}
+  .skeleton .free,.main .free.na{color:var(--muted)}
 </style>
 
 <div class="wrap">
@@ -289,11 +289,20 @@
     STAFF = localStorage.getItem("hcpark.staff")==="1";
   }catch(e){}
   const mark = u => (STAFF && u.startsWith("./")) ? u + (u.includes("?") ? "&" : "?") + "staff=1" : u;
+  // 每個請求最多等 8 秒：上游沒回應時不能讓頁面一直停在「讀取中」（2026-12-15 修正）
+  const FETCH_TIMEOUT = 8000;
   async function getJSON(url, parse){
-    const r = await fetch(mark(url), {cache:"no-store"});
-    if(!r.ok) throw new Error("HTTP "+r.status);
-    const t = await r.text();
-    return parse ? parse(t) : JSON.parse(t);
+    const ctl = typeof AbortController!=="undefined" ? new AbortController() : null;
+    const to = ctl ? setTimeout(()=>ctl.abort(), FETCH_TIMEOUT) : null;
+    try{
+      const r = await fetch(mark(url), ctl ? {cache:"no-store", signal:ctl.signal} : {cache:"no-store"});
+      if(!r.ok) throw new Error("HTTP "+r.status);
+      const t = await r.text();
+      return parse ? parse(t) : JSON.parse(t);
+    }catch(e){
+      if(e && e.name==="AbortError") throw new Error("逾時");
+      throw e;
+    }finally{ if(to) clearTimeout(to); }
   }
   const ROUTES = [
     // 若把這個檔案放在自己的主機上，並用 cron 每分鐘把官方 JSON 存成同目錄的 parkinfo.json，就走這條（最穩，不依賴第三方中繼）
@@ -302,13 +311,25 @@
     { name:"cors.eu.org 中繼", run:()=>getJSON("https://cors.eu.org/"+API) },
     { name:"r.jina.ai 中繼", run:()=>getJSON("https://r.jina.ai/"+API, t=>{ const i=t.indexOf("["); const j=t.lastIndexOf("]"); return JSON.parse(t.slice(i,j+1)); }) },
   ];
+  // 市府端沒有提供資料（例如回傳空清單）時丟這個錯，畫面改顯示「中斷」說明而不是一直轉
+  class UpstreamEmpty extends Error {}
   async function load(){
     let lastErr;
     for(const rt of ROUTES){
-      try{ const data = await rt.run(); if(Array.isArray(data) && data.length) return {data, via:rt.name}; }
-      catch(e){ lastErr = e; }
+      try{
+        const data = await rt.run();
+        if(Array.isArray(data) && data.length) return {data, via:rt.name};
+        // 自家主機快取有回應、但內容是空的＝市府那邊沒給資料；中繼抓的也是同一個來源，不必再試
+        if(Array.isArray(data) && rt === ROUTES[0]) throw new UpstreamEmpty("市府資料暫時中斷");
+        lastErr = new UpstreamEmpty("市府資料暫時中斷");
+      }
+      catch(e){ if(e instanceof UpstreamEmpty) throw e; lastErr = e; }
     }
     throw lastErr || new Error("no route");
+  }
+  // 主機記錄的抓取狀態（何時開始抓不到）；沒有這個檔就回 null
+  async function loadUpstreamStatus(){
+    try{ return await getJSON("./parkinfo-status.json"); }catch(e){ return null; }
   }
 
   // ---- helpers ----
@@ -340,9 +361,9 @@
     const d = new Date(s);
     if(isNaN(d)) return null;
     const m = (Date.now()-d.getTime())/60000;
-    return (m>=0 && m<1440) ? m : null;
+    return (m>=0 && m<10080) ? m : null;
   }
-  const fmtAge = m => m==null ? "" : (m<1 ? "剛剛" : Math.round(m)+" 分前");
+  const fmtAge = m => m==null ? "" : (m<1 ? "剛剛" : m<120 ? Math.round(m)+" 分前" : m<2880 ? Math.round(m/60)+" 小時前" : Math.round(m/1440)+" 天前");
   function splitFee(s){
     s = (s||"").replace(/\r/g,"").trim();
     const idx = s.indexOf("充電設備資訊");
@@ -596,15 +617,63 @@
     try{ localStorage.setItem("hcpark.last", JSON.stringify({t:now.toISOString(), data})); }catch(e){}
   }
 
+  // ---- 市府資料中斷、這台裝置也沒有上次的數字時：列出學院旁三個停車場＋歷史預測 ----
+  let outage = null;
+  const OUTAGE_LOTS = [ // 名稱與總車位取自 2026-12-15 官方資料；只在完全沒有即時資料時顯示
+    {id:"004", name:"府後地下停車場", addr:"新竹市北區府後街42號", total:287},
+    {id:"089", name:"北大路停車場", addr:"新竹市北區中正路136巷4弄8號", total:62},
+    {id:"081", name:"稅務大樓地下停車場", addr:"新竹市東區中央路112號", total:94},
+  ];
+  function renderOutage(){
+    bestEl.hidden = true;
+    lotsEl.innerHTML = OUTAGE_LOTS.map(l=>{
+      const hv = histCell(l.id);
+      const hist = hv
+        ? `<div class="hist fallback">📊 近 ${stats.days||28} 天${hv.kind==="we"?"週末":"平日"} ${hv.hour} 點時段，通常剩約 <b>${hv.n}</b> 位${(hv.low!=null && hv.low>=RISKY) ? `・<span class="risk">常客滿（${hv.low}% 時間不到 3 位）</span>` : ""}</div>`
+        : `<div class="hist">📊 ${stats ? "這個時段的歷史資料還不夠" : "歷史參考讀取中…"}</div>`;
+      const nav = NAV[l.id];
+      return `
+      <article class="lot" data-parkno="${l.id}">
+        <div class="lot-head">
+          <div><h2>${esc(l.name)}</h2><div class="addr">${esc(l.addr)}</div></div>
+          <span class="pill na">暫無即時</span>
+        </div>
+        <div class="main num"><span class="free na">?</span><span class="total">/ ${l.total} 汽車位</span></div>
+        <div class="stale">⏸ 暫時讀不到即時車位</div>
+        ${hist}
+        <div class="actions">
+          <a class="btn primary" href="${esc(nav)}" target="_blank" rel="noopener">Google 地圖</a>
+        </div>
+      </article>`;
+    }).join("");
+    if(typeof L!=="undefined"){ initMap(); if(map && markersLayer) markersLayer.clearLayers(); }
+  }
+
   async function refresh(){
     if(busy) return; busy=true; btn.classList.add("spinning"); noticeEl.hidden=true;
     try{
       const {data, via} = await load();
+      outage = null;
       render(data, via);
     }catch(e){
-      noticeEl.hidden=false; noticeEl.className="notice bad";
-      noticeEl.textContent="抓不到官方資料（"+(e&&e.message?e.message:"連線失敗")+"）。下方若有數字是上次成功抓到的，請按右上角重試。";
-      statusEl.textContent="連線失敗";
+      const now = new Date(); const p=x=>String(x).padStart(2,"0");
+      const hhmm = `${p(now.getHours())}:${p(now.getMinutes())}:${p(now.getSeconds())}`;
+      if(e instanceof UpstreamEmpty){
+        const st = await loadUpstreamStatus();
+        outage = { since: st && st.since ? st.since : null };
+        const sinceTxt = outage.since ? `（約 ${fmtTime(outage.since)} 起）` : "";
+        noticeEl.hidden=false; noticeEl.className="notice bad";
+        noticeEl.textContent = lastData
+          ? `市府停車系統目前沒有提供即時車位${sinceTxt}，下方是最後一次抓到的數字和這個時段的歷史參考，恢復後會自動更新。`
+          : `市府停車系統目前沒有提供即時車位${sinceTxt}，下方先列學院周邊停車場和這個時段通常剩幾位，恢復後會自動更新。`;
+        statusEl.textContent = `市府資料中斷 · 頁面檢查 ${hhmm}`;
+        if(!lastData) renderOutage();
+      }else{
+        noticeEl.hidden=false; noticeEl.className="notice bad";
+        noticeEl.textContent="抓不到官方資料（"+(e&&e.message?e.message:"連線失敗")+"）。下方若有數字是上次成功抓到的，請按右上角重試。";
+        statusEl.textContent=`連線失敗 · 頁面檢查 ${hhmm}`;
+        if(!lastData) renderOutage();
+      }
     }finally{ busy=false; btn.classList.remove("spinning"); left=INTERVAL; }
   }
   function tick(){ left--; cd.textContent = left>0 ? `${left}s` : "更新中"; if(left<=0){ refresh(); } }
@@ -662,7 +731,7 @@
 
   // 歷史統計：載入一次＋每小時更新（沒有檔案就靜默略過）
   function loadStats(){
-    getJSON("./stats.json").then(j=>{ stats=j; if(lastData) render(lastData,lastVia); }).catch(()=>{});
+    getJSON("./stats.json").then(j=>{ stats=j; if(lastData) render(lastData,lastVia); else if(outage) renderOutage(); }).catch(()=>{});
   }
   loadStats();
   setInterval(loadStats, 3600000);

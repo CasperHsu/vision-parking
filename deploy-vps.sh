@@ -48,19 +48,51 @@ if command -v ufw >/dev/null 2>&1; then
 fi
 
 # 3) 每分鐘把官方 JSON 抓到本機（頁面優先讀這個檔，不經第三方中繼）
+#    2026-12-15 修正：市府偶爾回傳「合法但空的 []」，舊版照存，把上一份好資料蓋掉，頁面就一直轉。
+#    現在只有「非空的陣列」才會覆蓋 parkinfo.json；其餘狀況保留上一份，並寫 parkinfo-status.json 讓頁面說明原因。
 cat >/usr/local/bin/fetch-parkinfo.sh <<EOF
 #!/usr/bin/env bash
 # cron 每分鐘啟動一次，內部抓 3 次、間隔 20 秒 → 快取最久 20 秒新
+OUT="$WEBROOT/parkinfo.json"
+STATUS="$WEBROOT/parkinfo-status.json"
 for i in 1 2 3; do
   tmp=\$(mktemp)
-  if curl -sS -m 15 -o "\$tmp" "$API" && python3 -c "import json,sys; json.load(open('\$tmp'))" 2>/dev/null; then
+  if curl -sS -m 15 -o "\$tmp" "$API"; then
+    result=\$(python3 -c "import json,sys
+try:
+    d=json.load(open(sys.argv[1]))
+except Exception:
+    print('bad'); sys.exit()
+print('ok' if isinstance(d,list) and len(d)>0 else 'empty')" "\$tmp")
+  else
+    result=error
+  fi
+  if [ "\$result" = ok ]; then
     chmod 644 "\$tmp"   # mktemp 預設 600，nginx 會讀不到
-    mv "\$tmp" "$WEBROOT/parkinfo.json"
+    mv "\$tmp" "\$OUT"
   else
     rm -f "\$tmp"
   fi
+  # 狀態檔：result＝這次結果；since＝這一段「沒拿到資料」從什麼時候開始（ok 時清空）
+  python3 - "\$STATUS" "\$result" <<'PYEOF'
+import json, os, sys
+from datetime import datetime, timezone
+path, result = sys.argv[1], sys.argv[2]
+now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+try:
+    old = json.load(open(path))
+except Exception:
+    old = {}
+since = None if result == "ok" else (old.get("since") or now)
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump({"checked": now, "result": result, "since": since}, f)
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PYEOF
   if [ "\$i" -lt 3 ]; then sleep 20; fi   # 用 if 寫法確保腳本結尾 exit 0
 done
+exit 0
 EOF
 chmod +x /usr/local/bin/fetch-parkinfo.sh
 /usr/local/bin/fetch-parkinfo.sh
