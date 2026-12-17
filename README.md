@@ -41,7 +41,7 @@
 ```
 瀏覽器 ──每20秒──▶ nginx 靜態頁 + JSON 快取（同一台 VPS）
                         ▲
-        cron 每20秒 ────┤ fetch-parkinfo.sh   ◀── 新竹市好停車 OpenData
+        cron 每20秒 ────┤ fetch-parkinfo.sh   ◀── 收件匣 ◀── relay-parkinfo.sh（台灣的電腦，每分鐘）◀── 新竹市好停車 OpenData
         cron 每10分 ────┤ fetch-weather.py    ◀── Open-Meteo 天氣
         cron 每2分 ─────┤ log-parkstats.py    ──▶ SQLite → stats.json（歷史預測）
         cron 每小時 ────┘ log-visitors.py     ──▶ SQLite（匿名使用統計）
@@ -76,6 +76,16 @@ const RADIUS_MIN = 100, RADIUS_MAX = 1000, RADIUS_DEF = 500;  // 範圍滑桿
 
 **路邊停車（智慧停車柱）**：部分縣市（例如台北市）已把路邊停車格的即時剩餘上架 TDX 的 OnStreet API，同樣的管線模式就能介接，把路邊格位也疊上地圖；新竹市目前尚未上架，哪天開放了本專案會第一時間跟上。
 
+## 台灣端轉送站（必要）
+
+2026-12-15 新竹市府停車網站從 `hispark` 搬到 `hisparkweb.hccg.gov.tw`，**新網址實測從海外主機連不到**（新加坡 VPS 逾時、台灣網路正常）。所以 VPS 不在台灣時，需要一台在台灣網路上的電腦每分鐘執行：
+
+```bash
+PARK_HOST=你的VPS ./relay-parkinfo.sh   # 用 ssh 金鑰登入，把資料送到 VPS 的 ~/parking-inbox/
+```
+
+VPS 上的 `fetch-parkinfo.sh` 只收「有內容的停車場清單」，空白或網頁一律不上架；收件匣路徑可用 `PARK_INBOX` 指定。轉送中斷時頁面保留最後一筆並標示停在多久以前，歷史統計暫停記錄，`check-health.py` 第一行會直接寫是不是轉送斷了。
+
 ## 市府資料斷線時
 
 實測（2026-09-19 起連續 5 個週六）新竹市府系統**每週六傍晚 4 點多會例行暫停，通常 1 小時內恢復**（最長一次約 50 分鐘），其他時間可用率接近 100%。暫停期間：
@@ -95,7 +105,7 @@ const RADIUS_MIN = 100, RADIUS_MAX = 1000, RADIUS_DEF = 500;  // 範圍滑桿
 
 ## 資料來源與致謝
 
-- 停車場即時資訊：[新竹市政府交通處「好停車」開放資料](https://hispark.hccg.gov.tw/)（[政府資料開放平臺 #129136](https://data.gov.tw/dataset/129136)）
+- 停車場即時資訊：[新竹市政府交通處「好停車」開放資料](https://hisparkweb.hccg.gov.tw/)（[政府資料開放平臺 #129136](https://data.gov.tw/dataset/129136)）
 - 天氣資訊：[Open-Meteo](https://open-meteo.com/)（CC BY 4.0）
 - 地圖圖資：© [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者
 

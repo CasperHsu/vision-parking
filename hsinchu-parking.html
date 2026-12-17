@@ -223,7 +223,7 @@
 
   <footer class="foot">
     <p>範圍：以視界學院（新竹市北區中正路107號）為中心，顯示範圍可用上方滑桿調整（100 m〜1 公里，預設 500 m），只列官方 API 有即時資料的停車場，依距離由近到遠排列；步行時間以每分鐘 80 公尺、路線係數 1.3 估算。</p>
-    <p>資料來源：新竹市政府交通處停管科開放資料（<a href="https://hispark.hccg.gov.tw/OpenData/GetParkInfo" target="_blank" rel="noopener">hispark.hccg.gov.tw</a>，與官方「新竹市好停車」App 相同來源）；天氣資料來源：<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>（CC BY 4.0，每 10 分鐘更新，建議僅供參考）；地圖圖資 © OpenStreetMap 貢獻者。</p>
+    <p>資料來源：新竹市政府交通處停管科開放資料（<a href="https://hisparkweb.hccg.gov.tw/OpenData/GetParkInfo" target="_blank" rel="noopener">hisparkweb.hccg.gov.tw</a>，與官方「新竹市好停車」App 相同來源）；天氣資料來源：<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a>（CC BY 4.0，每 10 分鐘更新，建議僅供參考）；地圖圖資 © OpenStreetMap 貢獻者。</p>
     <p>即時性說明：本頁每 20 秒自動更新，但市府系統每筆停車場資料通常約 1〜3 分鐘才寫入一次，實測市府系統常在每週六傍晚 4 點多暫停更新，通常 1 小時內恢復，且尖峰時段數字可能瞬間大幅變動，因此畫面數字與現場實況可能有落差。每張卡片的「官方更新」欄位即為市府系統寫入該筆資料的時間；若某個停車場超過 15 分鐘沒有更新，該卡片上會直接標註「這個數字是 N 分鐘前的」，並改以過去幾週同時段的紀錄供參考，其餘資料正常的停車場不受影響。</p>
     <p>免責聲明：本頁面由視界學院整理提供，僅供行前參考。車位數量隨時變動，實際以現場為準；視界學院不保證資料之即時性、正確性與完整性，亦不對使用本頁面資訊所生之任何損害負責。</p>
     <p>使用統計：本頁只在視界學院自己的主機記錄匿名的使用次數（例如開啟次數、點了幾次導航），用來改善服務；不使用任何第三方追蹤。伺服器原始紀錄 14 天後自動刪除，長期只保留去識別化的統計數字。</p>
@@ -250,7 +250,7 @@
 
 <script>
 (function(){
-  const API = "https://hispark.hccg.gov.tw/OpenData/GetParkInfo";
+  const API = "https://hisparkweb.hccg.gov.tw/OpenData/GetParkInfo";
   // 視界學院：新竹市北區中正路107號（聯邦銀行大樓）
   const CENTER = { lat:24.80725, lng:120.96794 };
   const RADIUS_MIN = 100, RADIUS_MAX = 1000, RADIUS_DEF = 500; // 顯示範圍可調，預設 500 m
@@ -340,9 +340,9 @@
     const d = new Date(s);
     if(isNaN(d)) return null;
     const m = (Date.now()-d.getTime())/60000;
-    return (m>=0 && m<1440) ? m : null;
+    return m>=0 ? m : null; // 不設上限：停越久越要標出來
   }
-  const fmtAge = m => m==null ? "" : (m<1 ? "剛剛" : Math.round(m)+" 分前");
+  const fmtAge = m => m==null ? "" : (m<1 ? "剛剛" : m<120 ? Math.round(m)+" 分前" : m<2880 ? Math.round(m/60)+" 小時前" : Math.round(m/1440)+" 天前");
   function splitFee(s){
     s = (s||"").replace(/\r/g,"").trim();
     const idx = s.indexOf("充電設備資訊");
@@ -406,7 +406,7 @@
       const d = new Date();
       // 實測 9/19 起連續 5 個週六傍晚 4 點多市府固定暫停，最長約 50 分鐘（10/17）
       const sat = d.getDay()===6 && d.getHours()>=16 && d.getHours()<=18;
-      out += `<div class="stale">⏸ 這個數字是 ${fmtAge(age)}的${sat ? "・市府常在週六傍晚例行暫停，通常 1 小時內恢復" : "，市府尚未更新"}</div>`;
+      out += `<div class="stale">⏸ 這個數字是 ${fmtAge(age)}的${sat ? "・市府常在週六傍晚例行暫停，通常 1 小時內恢復" : "，還沒收到新資料"}</div>`;
     }
     if(hv){
       const when = `近 ${stats.days||28} 天${hv.kind==="we"?"週末":"平日"} ${hv.hour} 點時段`;

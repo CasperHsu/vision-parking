@@ -29,7 +29,9 @@ if "upd" not in [r[1] for r in con.execute("PRAGMA table_info(snap)")]:
 
 now = int(time.time())
 try:
-    data = json.load(open(SRC))
+    # 超過 10 分鐘沒收到新資料＝轉送斷了，這時的數字是舊的，記進去會把歷史平均帶歪
+    # （市府自己停更時檔案仍會持續寫入，照常記錄，check-health.py 要靠它判斷市府中斷）
+    data = json.load(open(SRC)) if now - os.path.getmtime(SRC) < 600 else []
 except Exception:
     data = []
 rows = []

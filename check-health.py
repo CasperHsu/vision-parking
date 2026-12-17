@@ -5,7 +5,7 @@
 分四種狀態：有變動／整段滿位／純機車場／⚠️疑似凍結
 並檢查市府端 UPDATETIME 是否停止推進（這是分辨上游卡住的關鍵）
 """
-import json, sqlite3, sys, time
+import json, os, sqlite3, sys, time
 from datetime import datetime, timezone, timedelta
 
 TW = timezone(timedelta(hours=8))
@@ -21,6 +21,12 @@ def main():
             names[str(x["PARKNO"]).zfill(3)] = x.get("PARKINGNAME", "")[:16]
     except Exception:
         pass
+
+    try:
+        got = (time.time() - os.path.getmtime(SRC)) / 60
+        print(f"本站最後收到資料：{got:.0f} 分前　" + ("✅ 轉送正常" if got < 5 else "🔴 台灣端轉送斷了（檢查那台電腦有沒有開著），不是市府的問題"))
+    except OSError:
+        print("🔴 找不到 parkinfo.json")
 
     con = sqlite3.connect(DB)
     has_upd = "upd" in [r[1] for r in con.execute("PRAGMA table_info(snap)")]

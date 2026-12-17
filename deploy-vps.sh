@@ -6,7 +6,6 @@
 set -euo pipefail
 
 WEBROOT=/var/www/parking
-API="https://hispark.hccg.gov.tw/OpenData/GetParkInfo"
 
 # 1) nginx 靜態站
 apt-get update -qq && apt-get install -y -qq nginx curl >/dev/null
@@ -48,20 +47,8 @@ if command -v ufw >/dev/null 2>&1; then
 fi
 
 # 3) 每分鐘把官方 JSON 抓到本機（頁面優先讀這個檔，不經第三方中繼）
-cat >/usr/local/bin/fetch-parkinfo.sh <<EOF
-#!/usr/bin/env bash
-# cron 每分鐘啟動一次，內部抓 3 次、間隔 20 秒 → 快取最久 20 秒新
-for i in 1 2 3; do
-  tmp=\$(mktemp)
-  if curl -sS -m 15 -o "\$tmp" "$API" && python3 -c "import json,sys; json.load(open('\$tmp'))" 2>/dev/null; then
-    chmod 644 "\$tmp"   # mktemp 預設 600，nginx 會讀不到
-    mv "\$tmp" "$WEBROOT/parkinfo.json"
-  else
-    rm -f "\$tmp"
-  fi
-  if [ "\$i" -lt 3 ]; then sleep 20; fi   # 用 if 寫法確保腳本結尾 exit 0
-done
-EOF
+# 市府新網址從海外連不到：要另外在台灣的電腦上每分鐘跑 relay-parkinfo.sh（見 README）
+cp "$(dirname "$0")/fetch-parkinfo.sh" /usr/local/bin/fetch-parkinfo.sh
 chmod +x /usr/local/bin/fetch-parkinfo.sh
 /usr/local/bin/fetch-parkinfo.sh
 ( { crontab -l 2>/dev/null | grep -v fetch-parkinfo.sh; } || true ; echo "* * * * * /usr/local/bin/fetch-parkinfo.sh" ) | crontab -
